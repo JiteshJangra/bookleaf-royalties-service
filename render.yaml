@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: bookleaf-royalty-service
+    runtime: docker
+    plan: free
+    autoDeployTrigger: off
+    healthCheckPath: /ready
+    envVars:
+      - key: BOOKLEAF_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
