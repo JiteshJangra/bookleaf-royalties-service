@@ -64,9 +64,9 @@ export function modelProxy(token,provider=post){
       const fields=['published','in_production','copies_sold','earned_inr','paid_inr','pending_inr'];
       if(!fields.every(f=>Number.isFinite(summary[f])&&summary[f]>=0))throw Error();
       const totals=Object.fromEntries(fields.map(f=>[f,summary[f]]));
-      const prompt='Write only one warm, professional opening sentence for a BookLeaf royalty statement. Mention the production update if present. No greeting, signature, numbers, specific payment claims, promises or markdown.';
+      const prompt='Write only one warm, professional opening sentence for a BookLeaf royalty statement. Thank the author for their work and introduce the statement. If in_production is positive, also mention a production update. Example style: Thank you for sharing your work with BookLeaf, and welcome to your royalty summary. Use plain words only. Never use digits, symbols, greetings, signatures, promises or the words paid, payment, payout, overdue, guarantee, regards or sincerely.';
       const r=await provider('https://api.groq.com/openai/v1/chat/completions',{
-        model:'openai/gpt-oss-20b',reasoning_effort:'low',max_completion_tokens:512,
+        model:'openai/gpt-oss-20b',temperature:0.1,reasoning_effort:'low',max_completion_tokens:512,
         messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(totals)}]
       },18500,{Authorization:'Bearer '+token});
       if(!r.ok)throw Error();
@@ -82,7 +82,7 @@ if(resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const {BOOKLEAF_KEY:secret,GROQ_API_KEY:token,...env}=process.env;
   if(!secret || secret.length<32)throw Error('BOOKLEAF_KEY required');
   const child=spawn(process.execPath,[process.argv[2]||'/usr/local/lib/node_modules/n8n/bin/n8n','start'],
-    {env,stdio:'inherit'});
+    {env:{...env,N8N_RUNNERS_GRANT_TOKEN_TTL:'180'},stdio:'inherit'});
   child.on('exit',code=>process.exit(code??1));
   for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>child.kill(sig));
   modelProxy(token).listen(18776,'127.0.0.1');
