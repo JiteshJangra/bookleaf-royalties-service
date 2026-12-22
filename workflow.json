@@ -37,7 +37,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "\nconst data=$input.first().json.body || {};\nconst ref={request_id:String(data.request_id||''),author_id:String(data.author_id||'')};\ntry {\n  const text=s=>typeof s==='string' && s.trim() && s.length<=220 && !/[\\r\\n]/.test(s);\n  const date=s=>/^\\d{4}-\\d{2}-\\d{2}$/.test(s) && new Date(s).toISOString().slice(0,10)===s;\n  if(!text(ref.request_id)||!text(ref.author_id)||!text(data.name)||!date(data.as_of)||!Array.isArray(data.books)) throw Error();\n  const total={earned:0,paid:0,pending:0,copies:0};\n  const lines=[],production=[];\n  const money=v=>'\u20b9'+v.toLocaleString('en-IN',{maximumFractionDigits:2});\n  let overdue=false;\n  for(const b of data.books){\n    if(!text(b.title)||!text(b.status)||!Number.isSafeInteger(b.copies)||b.copies<0) throw Error();\n    for(const f of ['earned','paid','pending']){\n      if(!Number.isFinite(b[f])||b[f]<0||b[f]>1e11||Math.abs(b[f]*100-Math.round(b[f]*100))>0.001) throw Error();\n      total[f]+=Math.round(b[f]*100);\n    }\n    if(Math.round(b.earned*100)!==Math.round(b.paid*100)+Math.round(b.pending*100)) throw Error();\n    total.copies+=b.copies;\n    if(b.status==='Published'){\n      if(!date(b.published)||(b.last&&!date(b.last))) throw Error();\n      overdue ||= b.pending>0 && (Date.parse(data.as_of)-Date.parse(b.last||b.published)>90*86400000);\n      lines.push(b.title+' \u2014 '+b.copies.toLocaleString('en-IN')+' '+(b.copies===1?'copy':'copies')+' sold. Earned '+money(b.earned)+', paid '+money(b.paid)+', pending '+money(b.pending)+'.');\n    } else {\n      if(b.copies || b.earned) throw Error();\n      production.push(b.title+' \u2014 '+b.status+'.');\n    }\n  }\n  const d=new Date(data.as_of), end=new Date(Date.UTC(d.getUTCFullYear(),3*Math.ceil((d.getUTCMonth()+1)/3),0));\n  const fmt=x=>x.toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});\n  const window='Royalties are processed quarterly, within 45 days after each quarter ends. For sales in the quarter ending '+fmt(end)+', that window runs through '+fmt(new Date(+end+45*86400000))+'.';\n  const note=total.pending ? window+(overdue?' Part of your balance is flagged for review. Please reply so we can check the earlier payout with you.':'') : total.earned?'All royalties have been paid in full. Thank you for publishing with us.':'You have no royalty balance due at this time.';\n  const totals='Total earned '+money(total.earned/100)+'\\nTotal paid '+money(total.paid/100)+'\\nTotal pending '+money(total.pending/100);\n  const context={published:lines.length,in_production:production.length,copies_sold:total.copies,earned_inr:total.earned/100,paid_inr:total.paid/100,pending_inr:total.pending/100};\n  const ai={model:'openai/gpt-oss-20b',temperature:0.25,messages:[\n    {role:'system',content:'You write BookLeaf Publishing royalty emails. Write only a warm, concise opening paragraph in English for the author. State that the statement below summarizes the author\u2019s work. If a title is in production, mention that a publishing update is included. The greeting, verified book details, totals, timing and sign-off are inserted separately. Use one or two sentences. No names, greetings, signatures, numbers, currency, dates, payment claims, promises, invented facts or markdown.'},\n    {role:'user',content:'Data: '+JSON.stringify(context)+'\\nWrite a short introduction like the example. Use NO figures.'}\n  ]};\n  return [{json:{...ref,valid:true,ai,greeting:'Dear '+data.name+',',sections:['Your statement as of '+fmt(d),lines.join('\\n'),totals,note,production.length?'Publishing updates\\n'+production.join('\\n'):'','Warm regards,\\nTeam BookLeaf'].filter(Boolean)}}];\n} catch {return [{json:{...ref,valid:false}}]}\n"
+        "jsCode": "\nconst data=$input.first().json.body || {};\nconst ref={request_id:String(data.request_id||''),author_id:String(data.author_id||'')};\ntry {\n  const text=s=>typeof s==='string' && s.trim() && s.length<=220 && !/[\\r\\n]/.test(s);\n  const date=s=>/^\\d{4}-\\d{2}-\\d{2}$/.test(s) && new Date(s).toISOString().slice(0,10)===s;\n  if(!data.books?.length||!text(ref.request_id)||!text(ref.author_id)||!text(data.name)||!date(data.as_of)||!Array.isArray(data.books)) throw Error();\n  const total={earned:0,paid:0,pending:0,copies:0};\n  const lines=[],production=[];\n  const money=v=>'₹'+v.toLocaleString('en-IN',{maximumFractionDigits:2});\n  const fmtDate=x=>new Date(x).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});\n  let overdue=false;\n  for(const b of data.books){\n    if(!text(b.title)||!text(b.status)||!Number.isSafeInteger(b.copies)||b.copies<0) throw Error();\n    for(const f of ['earned','paid','pending']){\n      if(!Number.isFinite(b[f])||b[f]<0||b[f]>1e11||Math.abs(b[f]*100-Math.round(b[f]*100))>0.001) throw Error();\n      total[f]+=Math.round(b[f]*100);\n    }\n    if(Math.round(b.earned*100)!==Math.round(b.paid*100)+Math.round(b.pending*100)) throw Error();\n    total.copies+=b.copies;\n    if(['Published','Published & Live'].includes(b.status)){\n      if(!date(b.published)||(b.last&&!date(b.last))) throw Error();\n      overdue ||= b.pending>0 && (Date.parse(data.as_of)-Date.parse(b.last||b.published)>90*86400000);\n      lines.push(b.title+' — '+b.copies.toLocaleString('en-IN')+' '+(b.copies===1?'copy':'copies')+' sold. Earned '+money(b.earned)+', paid '+money(b.paid)+', pending '+money(b.pending)+'. Last payout: '+(b.last?fmtDate(b.last):'none yet')+'.');\n    } else {\n      if(!['In Production - Cover Design','In Production - Typesetting','In Production','Editing'].includes(b.status)||b.copies || b.earned) throw Error();\n      production.push(b.title+' — '+b.status+'.');\n    }\n  }\n  const d=new Date(data.as_of), end=new Date(Date.UTC(d.getUTCFullYear(),3*Math.ceil((d.getUTCMonth()+1)/3),0));\n  const fmt=x=>x.toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});\n  const window='Royalties are processed quarterly, within 45 days after each quarter ends. For sales in the quarter ending '+fmt(end)+', that window runs through '+fmt(new Date(+end+45*86400000))+'.';\n  const below=total.pending>0&&total.pending<100000;\n  const note=below?'Your accumulated balance is below the ₹1,000 minimum. It rolls over to the next quarter. Once it reaches ₹1,000, eligible royalties are transferred to your linked bank account within 45 days of that quarter ending. No action is needed now.':total.pending ? window+' Balances of ₹1,000 or more are paid by bank transfer to your linked account.'+(overdue?' We’re sorry that an older balance remains open. The current window is not a new deadline for past dues. Please reply so our team can review the earlier balance and respond within 48 hours.':' Please check the linked account in your dashboard and reply if it needs attention.') : total.earned?'All royalties are paid in full. No action is needed. Please reply if any entry looks unfamiliar.':'No royalties are due yet. Please review the production update below.';\n  const totals='Total earned '+money(total.earned/100)+'\\nTotal paid '+money(total.paid/100)+'\\nTotal pending '+money(total.pending/100);\n  const context={published:lines.length,in_production:production.length,copies_sold:total.copies,earned_inr:total.earned/100,paid_inr:total.paid/100,pending_inr:total.pending/100};\n  const ai={messages:[{role:'system',content:\"You write royalty emails for BookLeaf Publishing, a self-publisher in India and the US. Treat authors as partners. Be warm, specific and accountable. Our policy is 80% of net profit to the author after printing, platform commission and shipping. Eligible accumulated royalties of at least INR 1000 are paid by linked bank transfer within 45 days of quarter end. Smaller balances roll over. Acknowledge concerns, never invent a cause, commitment or due date. Cover design and typesetting precede publication. Verified blocks will supply names, figures, titles, dates, exact stages and a next step. Write the surrounding email in English as a JSON object with exactly these three short plain text strings: opening (thank the author and introduce the statement), transition (introduce the combined summary or acknowledge an outstanding balance sensitively), closing (express appreciation for this partnership). No salutation or signature, digits, amounts, dates, markdown, placeholders, guarantees or requests for information. Each string is a full sentence under 160 characters. Do not claim all royalties are settled or delayed.\"},{role:'user',content:'Data: '+JSON.stringify(context)}]};\n  return [{json:{...ref,valid:true,ai,greeting:'Dear '+data.name+',',books:['Your statement as of '+fmt(d),lines.join('\\n\\n')].filter(Boolean).join('\\n\\n'),totals,note,production:production.length?'Publishing updates\\n'+production.join('\\n'):''}}];\n} catch {return [{json:{...ref,valid:false}}]}"
       }
     },
     {
@@ -76,7 +76,7 @@
     },
     {
       "id": "399c2518-893f-49eb-a71a-29a35fbfb924",
-      "name": "Write email opening",
+      "name": "Draft royalty email",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -114,7 +114,7 @@
         -120
       ],
       "parameters": {
-        "jsCode": "\nconst s=$('Reconcile balances').first().json;\nconst paragraph=$input.first().json.choices?.[0]?.message?.content;\nconst line=typeof paragraph==='string'?paragraph.trim().replace(/\\s+/g,' ').split(/(?<=[.!?])\\s+/).slice(0,2).join(' '):'';\nconst ok=line.length>=15 && line.length<=420 && !/[\\d\u20b9$@<>#*]|https?:|^dear |regards|sincerely|paid|overdue|payment|guarantee|payout|balance due/i.test(line);\nreturn [{json:{request_id:s.request_id,author_id:s.author_id,status:ok?'Success':'Failed',finished:new Date().toISOString(),body:ok?[s.greeting,line,...s.sections].join('\\n\\n'):'',error:ok?'':'AI returned empty or unsuitable copy. Review the execution and retry.'}}];\n"
+        "jsCode": "const s=$('Reconcile balances').first().json;\nlet body='',error='';\ntry {\n const draft=JSON.parse($input.first().json.choices[0].message.content);\n const parts=['opening','transition','closing'].map(k=>draft[k]?.trim().replace(/\\s+/g,' '));\n if(!parts.every(t=>t&&t.length>8&&t.length<=280&&!/[\\d₹$@<>#*{}\\[\\]]|https?:|^dear |guarantee|within |tomorrow|yesterday|paid in full|fully paid|no outstanding|will (pay|receive|transfer)|bank details/i.test(t)))throw Error();\n body=[s.greeting,parts[0],s.books,parts[1],s.totals,s.production,s.note,parts[2],'Warm regards,\\nTeam BookLeaf'].filter(Boolean).join('\\n\\n');\n} catch {error='Invalid AI copy. Check the model response and retry.'}\nreturn [{json:{request_id:s.request_id,author_id:s.author_id,status:body?'Success':'Failed',finished:new Date().toISOString(),body,error}}];"
       }
     },
     {
@@ -142,6 +142,35 @@
       "parameters": {
         "jsCode": "const input=$input.first().json.body||{};\nconst id=String(input.request_id||'');\ntry{\n const [header,booksStr,salesStr,payStr,...extra]=input.ledger.split('::');\n const [author_id,name,as_of,...other]=header.split('|');\n if(other.length||extra.length||!booksStr||!name||!author_id||!id)throw Error();\n const rows=(s,size)=>s?s.split('~').map(row=>{const xs=row.split('|');if(xs.length!==size)throw Error();return xs}):[];\n const amount=s=>{s=s.trim().replace(/,/g,'');if(!/^\\d+(\\.\\d{1,2})?$/.test(s))throw Error();return Math.round(Number(s)*100)};\n const map=new Map();\n for(const [key,title,status,published] of rows(booksStr,4)){\n  if(!key||map.has(key)||!status)throw Error();\n  map.set(key,{title,status,published,copies:0,earned:0,paid:0,last:''});\n }\n for(const [key,copies,value] of rows(salesStr,3)){\n  const b=map.get(key);\n  b.copies+=amount(copies)/100;b.earned+=amount(value);\n }\n for(const [key,value,date] of rows(payStr,3)){\n  const b=map.get(key);\n  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)||new Date(date).toISOString().slice(0,10)!==date)throw Error();\n  b.paid+=amount(value);if(b.last<date)b.last=date;\n }\n const books=[...map.values()].map(b=>({...b,earned:b.earned/100,paid:b.paid/100,pending:(b.earned-b.paid)/100}));\n return [{json:{body:{request_id:id,author_id,name,as_of,books}}}];\n}catch{return [{json:{body:{request_id:id}}}]}\n"
       }
+    },
+    {
+      "id": "aa49f38f-bcc9-45d1-ad8a-e887129455f0",
+      "name": "Return status to Bubble via relay",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1250,
+        10
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:18776/callback",
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $json, nonce: $('Receive statement').first().json.body.nonce }) }}",
+        "options": {
+          "timeout": 3000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 2,
+      "waitBetweenTries": 1500
     }
   ],
   "connections": {
@@ -171,25 +200,7 @@
       "main": [
         [
           {
-            "node": "Write email opening",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Prepare failure",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Write email opening": {
-      "main": [
-        [
-          {
-            "node": "Assemble verified email",
+            "node": "Draft royalty email",
             "type": "main",
             "index": 0
           }
@@ -208,6 +219,46 @@
         [
           {
             "node": "Reconcile balances",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft royalty email": {
+      "main": [
+        [
+          {
+            "node": "Assemble verified email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble verified email": {
+      "main": [
+        [
+          {
+            "node": "Return status to Bubble via relay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare failure": {
+      "main": [
+        [
+          {
+            "node": "Return status to Bubble via relay",
             "type": "main",
             "index": 0
           }
