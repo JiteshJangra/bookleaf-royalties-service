@@ -1,5 +1,5 @@
 import {createServer} from 'node:http';
-import {timingSafeEqual} from 'node:crypto';
+import {randomUUID,timingSafeEqual} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -53,8 +53,19 @@ export function gateway(key,forward,ready,configured) {
   server.requestTimeout=30000;
   return server;
 }
+const pending=new Map();
 export function modelProxy(token,provider=post){
   return createServer(async(req,res)=>{
+    if(req.method==='POST'&&req.url==='/callback'){
+      try{
+        const {nonce,result}=await read(req,96000);
+        const job=pending.get(nonce);
+        if(!job||job.result||job.id!==result.request_id||!['Success','Failed'].includes(result.status)||!Number.isFinite(Date.parse(result.finished)))return send(res,403,{});
+        job.result=result;
+        console.log('BookLeaf callback',result.status);
+        return send(res,200,{accepted:true});
+      }catch{return send(res,400,{})}
+    }
     if(req.url!=='/v1/chat/completions'||req.method!=='POST')return send(res,404,{});
     if(!token)return send(res,503,{error:'Configure Groq in Render'});
     try {
@@ -64,9 +75,9 @@ export function modelProxy(token,provider=post){
       const fields=['published','in_production','copies_sold','earned_inr','paid_inr','pending_inr'];
       if(!fields.every(f=>Number.isFinite(summary[f])&&summary[f]>=0))throw Error();
       const totals=Object.fromEntries(fields.map(f=>[f,summary[f]]));
-      const prompt='Write only one warm, professional opening sentence for a BookLeaf royalty statement. Thank the author for their work and introduce the statement. If in_production is positive, also mention a production update. Example style: Thank you for sharing your work with BookLeaf, and welcome to your royalty summary. Use plain words only. Never use digits, symbols, greetings, signatures, promises or the words paid, payment, payout, overdue, guarantee, regards or sincerely.';
+      const prompt="You write royalty emails for BookLeaf Publishing, a self-publisher in India and the US. Treat authors as partners. Be warm, specific and accountable. Our policy is 80% of net profit to the author after printing, platform commission and shipping. Eligible accumulated royalties of at least INR 1000 are paid by linked bank transfer within 45 days of quarter end. Smaller balances roll over. Acknowledge concerns, never invent a cause, commitment or due date. Cover design and typesetting precede publication. Verified blocks will supply names, figures, titles, dates, exact stages and a next step. Write the surrounding email in English as a JSON object with exactly these three short plain text strings: opening (thank the author and introduce the statement), transition (introduce the combined summary or acknowledge an outstanding balance sensitively), closing (express appreciation for this partnership). No salutation or signature, digits, amounts, dates, markdown, placeholders, guarantees or requests for information. Each string is a full sentence under 160 characters. Do not claim all royalties are settled or delayed.";
       const r=await provider('https://api.groq.com/openai/v1/chat/completions',{
-        model:'openai/gpt-oss-20b',temperature:0.1,reasoning_effort:'low',max_completion_tokens:512,
+        model:'openai/gpt-oss-20b',temperature:0.1,reasoning_effort:'low',max_completion_tokens:1100,response_format:{type:"json_object"},
         messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(totals)}]
       },18500,{Authorization:'Bearer '+token});
       if(!r.ok)throw Error();
@@ -87,9 +98,14 @@ if(resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>child.kill(sig));
   modelProxy(token).listen(18776,'127.0.0.1');
   gateway(secret,async body=>{
-    const r=await post(local+'/webhook/ledger-internal',body,27000);
-    if(!r.ok)throw Error();
-    return r.json();
+    const nonce=randomUUID();
+    const job={id:body.request_id};
+    pending.set(nonce,job);
+    try{
+      const r=await post(local+'/webhook/ledger-internal',{...body,nonce},27000);
+      if(!r.ok||!(await r.json()).accepted||!job.result)throw Error();
+      return job.result;
+    }finally{pending.delete(nonce)}
   },async()=>{
     try{return (await fetch(local+'/healthz/readiness',{signal:AbortSignal.timeout(1500)})).ok}
     catch{return false}
